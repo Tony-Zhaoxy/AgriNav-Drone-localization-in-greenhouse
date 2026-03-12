@@ -1,0 +1,76 @@
+# =============================================================================
+# d455_vio.yaml — OpenVINS configuration for Intel RealSense D455
+# =============================================================================
+# IMPORTANT: Run Kalibr camera-IMU calibration and replace the intrinsics
+#            and extrinsics below with your actual calibrated values.
+#            The values here are approximate starting points only.
+#
+# Kalibr calibration command (after recording a rosbag):
+#   kalibr_calibrate_cameras_imu \
+#     --target april_grid.yaml \
+#     --bag calib.bag \
+#     --cams /d455/color/image_raw \
+#     --imu /d455/imu/data \
+#     --models pinhole-equi \
+#     --imu-models calibrated
+# =============================================================================
+
+verbosity: "WARNING"    # set to "INFO" during initial calibration checks
+
+# ── Mode ──────────────────────────────────────────────────────────────────── #
+use_stereo: false        # mono+IMU for simplicity; set true for stereo D455
+max_cameras: 1
+
+# ── Camera topics ─────────────────────────────────────────────────────────── #
+# Use color stream for better texture tracking on plants/poles
+topic_camera: [ "/d455/color/image_raw" ]
+topic_imu: "/d455/imu/data"
+
+# ── Camera 0 intrinsics (REPLACE with Kalibr output) ─────────────────────── #
+# D455 @ 640x480
+cam0_wh: [ 640, 480 ]
+cam0_intrinsics: [ 383.204, 383.204, 319.521, 237.854 ]   # fx fy cx cy
+cam0_distortion_coeffs: [ 0.0, 0.0, 0.0, 0.0 ]            # D455 global shutter ≈ 0
+cam0_distortion_model: "none"
+
+# ── Camera–IMU extrinsics T_cam0_imu (REPLACE with Kalibr output) ────────── #
+# This is T_imu_cam: pose of IMU in camera frame
+T_cam0_imu:
+  - [  0.9998,  0.0021, -0.0200,  0.0110 ]
+  - [ -0.0020,  0.9999,  0.0031,  0.0005 ]
+  - [  0.0200, -0.0030,  0.9998, -0.0183 ]
+  - [  0.0000,  0.0000,  0.0000,  1.0000 ]
+
+# ── IMU noise parameters (D455 BMI055) ───────────────────────────────────── #
+# Tune with Allan deviation analysis on stationary data
+gyroscope_noise_density:     1.6e-4   # rad/s/√Hz
+accelerometer_noise_density: 2.0e-3   # m/s²/√Hz
+gyroscope_random_walk:       2.2e-6   # rad/s²/√Hz
+accelerometer_random_walk:   3.0e-5   # m/s³/√Hz
+
+# ── Feature tracking ─────────────────────────────────────────────────────── #
+# Greenhouse interiors have moderate texture — moderate feature count
+num_pts: 200
+fast_threshold: 20
+grid_x: 5
+grid_y: 4
+min_px_dist: 10
+use_klt: true            # KLT optical flow (faster than descriptor matching)
+use_aruco: false
+
+# ── Estimator ────────────────────────────────────────────────────────────── #
+# MSCKF configuration tuned for slow indoor drone flight
+max_clones: 11
+max_slam: 75
+max_slam_in_update: 25
+max_msckf_in_update: 40
+
+# Initialization — drone must be still for this window
+init_window_time: 1.0    # seconds
+init_imu_thresh: 1.5     # m/s² — max IMU excitation to trigger init
+
+# ── Output ────────────────────────────────────────────────────────────────── #
+publish_path: true
+publish_points: false    # disable point cloud for CPU savings
+output_pose_topic: "/ov_msckf/poseimu"
+output_path_topic: "/ov_msckf/pathimu"

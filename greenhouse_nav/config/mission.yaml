@@ -1,0 +1,88 @@
+# =============================================================================
+# mission.yaml — Tunable parameters for all greenhouse_nav nodes
+# =============================================================================
+
+# ── Mission parameters ────────────────────────────────────────────────────── #
+mission_executor:
+  ros__parameters:
+    takeoff_height:    1.50
+    mission_distance:  10.0
+    position_tol:      0.30
+    yaw_tol_deg:       8.0
+    descent_speed:     0.30
+    hover_settle_sec:  3.0
+    uturn_settle_sec:  2.0
+
+# ── DWA planner ───────────────────────────────────────────────────────────── #
+dwa_planner:
+  ros__parameters:
+    max_fwd_speed: 0.40
+    max_lat_speed: 0.25
+    max_accel: 0.25
+    cruise_speed: 0.30
+    takeoff_height: 1.50
+
+    v_samples: 7
+    vy_samples: 7
+    sim_time: 2.0
+    sim_steps: 20
+
+    w_goal: 3.5
+    w_clearance: 1.5
+    w_speed: 0.8
+    w_smooth: 1.0
+    w_lateral: 2.5
+    w_heading: 1.5
+
+    hard_stop_dist: 0.55
+    slow_zone_dist: 1.50
+    goal_tolerance: 0.25
+
+    enable_recovery_yaw: true
+    stuck_time_sec: 1.8
+    min_progress_m: 0.06
+
+    recovery_primary_side: right
+    recovery_yaw_levels_deg: [15.0, 25.0]
+    recovery_yaw_tol_deg: 4.0
+    recovery_hold_max_sec: 2.0
+    recovery_cooldown_sec: 1.0
+    recovery_scan_dist_m: 2.0
+    recovery_step_m: 0.10
+
+
+# ── Occupancy grid ────────────────────────────────────────────────────────── #
+occupancy_grid_builder:
+  ros__parameters:
+    grid_resolution_m:   0.10
+    grid_size_m:        10.00
+    inflation_radius_m:  0.20
+
+    min_depth_m:         0.20
+    max_depth_m:         6.00
+    use_min_depth_per_col: false
+
+    camera_tilt_deg:    10.0
+
+    fx: 383.204
+    fy: 383.204
+    cx: 319.521
+    cy: 237.854
+
+# ── Collision prevention (PX4 CP bridge) ─────────────────────────────────── #
+obstacle_avoidance_cp:
+  ros__parameters:
+    hfov_deg:          87.0
+    min_dist_cm:       20
+    max_dist_cm:       500
+    row_frac_lo:       0.20
+    row_frac_hi:       0.80
+    depth_percentile:  10
+
+# ── Safety monitor ────────────────────────────────────────────────────────── #
+safety_monitor:
+  ros__parameters:
+    vio_timeout_sec:   1.0
+    max_altitude_m:    2.20
+    min_clearance_m:   0.15
+    enable_range:      true
