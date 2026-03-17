@@ -526,31 +526,81 @@ Pixhawk 6X
 ## Quick Reference Commands
 
 ```bash
-# Start full mission (10m)
-ros2 launch greenhouse_nav greenhouse_flight.launch.py mission_distance:=10.0
+1) Launch PX4 + Gazebo（T1）
 
-# Start full mission (15m)
-ros2 launch greenhouse_nav greenhouse_flight.launch.py mission_distance:=15.0
+#We use gz_x500_depth here
 
-# Bench test (sensors + VIO only, no flight)
-ros2 launch greenhouse_nav sensors_only.launch.py
+cd ~/PX4-Autopilot
+PX4_SIM_MODEL=gz_x500_depth make px4_sitl gz_x500_depth
 
-# Monitor all topics at once
-ros2 topic echo /mission/status &
-ros2 topic echo /safety/status &
-ros2 topic echo /dwa/status &
 
-# Run unit tests
+
+
+2) Build up the Gazebo sim -> Ros2 message bridge
+
+# There are 4 message that we want to be transfered
+
+To OpenVins:
+/world/default/model/x500_depth_0/link/camera_link/sensor/IMX214/image
+/world/default/model/x500_depth_0/link/camera_link/sensor/camera_imu/imu
+/world/default/model/x500_depth_0/link/camera_link/sensor/IMX214/camera_info
+
+To Obstacle Avoidance:
+/depth_camera
+
+
+
+
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash
+
+ros2 run ros_gz_bridge parameter_bridge \
+/world/default/model/x500_depth_0/link/camera_link/sensor/IMX214/image@sensor_msgs/msg/Image@gz.msgs.Image \
+/world/default/model/x500_depth_0/link/camera_link/sensor/IMX214/camera_info@sensor_msgs/msg/CameraInfo@gz.msgs.CameraInfo \
+/camera_imu@sensor_msgs/msg/Imu@gz.msgs.IMU \
+/depth_camera@sensor_msgs/msg/Image@gz.msgs.Image \
+/depth_camera/points@sensor_msgs/msg/PointCloud2@gz.msgs.PointCloudPacked
+
+
+
+
+
+3) Launch Micro XRCE DDS Agent（T2）
+
+This step aims to let ROS2 can see /fmu/*：
+
+MicroXRCEAgent udp4 -p 8888
+
+
+
+
+4) Verify all functions are on（T4）
+source /opt/ros/humble/setup.bash
+
+# IMU
+ros2 topic echo /imu --once
+
+# CameraInfo
+ros2 topic echo /camera/camera_info --once
+
+# Image rate (等几秒)
+ros2 topic hz /camera/image_raw
+
+# PX4 DDS topics
+ros2 topic list | grep "^/fmu/" | head
+ros2 topic echo /fmu/out/vehicle_status_v2 --once
+
+
+
+
+
+Colcon Build after every workspace rebuid
+
 cd ~/ros2_ws
-pytest src/greenhouse_nav/test/ -v
 
-# Check VIO health
-ros2 topic hz /ov_msckf/poseimu          # should be ~50 Hz
-ros2 topic hz /fmu/out/vehicle_local_position  # should be ~50 Hz
+colcon build --symlink-install
 
-# Emergency land (if needed from command line)
-ros2 run greenhouse_nav mission_executor &
-# Then Ctrl+C — the safety_monitor will trigger NAV_LAND
+source install/setup.bash
 ```
 
 ---
