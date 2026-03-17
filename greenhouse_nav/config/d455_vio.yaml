@@ -18,25 +18,52 @@
 verbosity: "WARNING"    # set to "INFO" during initial calibration checks
 
 # ── Mode ──────────────────────────────────────────────────────────────────── #
-use_stereo: false        # mono+IMU for simplicity; set true for stereo D455
-max_cameras: 1
+# Stereo mode with the D455's two IR cameras eliminates scale drift that
+# affects mono VIO.  Both cameras must be calibrated together with Kalibr:
+#
+#   kalibr_calibrate_cameras_imu \
+#     --target april_grid.yaml --bag calib.bag \
+#     --cams /d455/infra1/image_rect_raw /d455/infra2/image_rect_raw \
+#     --imu /d455/imu/data \
+#     --models pinhole-radtan pinhole-radtan \
+#     --imu-models calibrated
+#
+# Note: disable the IR projector (emitter) during calibration and flight to
+# avoid structured-light interference with feature tracking:
+#   ros2 param set /camera/camera depth_module.emitter_enabled 0
+use_stereo: true
+max_cameras: 2
 
 # ── Camera topics ─────────────────────────────────────────────────────────── #
-# Use color stream for better texture tracking on plants/poles
-topic_camera: [ "/d455/color/image_raw" ]
+# IR stereo: consistent appearance under greenhouse lighting, no colour aliasing
+topic_camera: [ "/d455/infra1/image_rect_raw", "/d455/infra2/image_rect_raw" ]
 topic_imu: "/d455/imu/data"
 
-# ── Camera 0 intrinsics (REPLACE with Kalibr output) ─────────────────────── #
-# D455 @ 640x480
+# ── Camera 0 (left IR) intrinsics — REPLACE with Kalibr output ───────────── #
+# D455 left IR @ 640x480  (approximate starting values only)
 cam0_wh: [ 640, 480 ]
-cam0_intrinsics: [ 383.204, 383.204, 319.521, 237.854 ]   # fx fy cx cy
-cam0_distortion_coeffs: [ 0.0, 0.0, 0.0, 0.0 ]            # D455 global shutter ≈ 0
+cam0_intrinsics: [ 379.0, 379.0, 320.0, 240.0 ]   # fx fy cx cy
+cam0_distortion_coeffs: [ 0.0, 0.0, 0.0, 0.0 ]
 cam0_distortion_model: "none"
 
-# ── Camera–IMU extrinsics T_cam0_imu (REPLACE with Kalibr output) ────────── #
-# This is T_imu_cam: pose of IMU in camera frame
+# ── Camera 0 – IMU extrinsics — REPLACE with Kalibr output ──────────────── #
 T_cam0_imu:
   - [  0.9998,  0.0021, -0.0200,  0.0110 ]
+  - [ -0.0020,  0.9999,  0.0031,  0.0005 ]
+  - [  0.0200, -0.0030,  0.9998, -0.0183 ]
+  - [  0.0000,  0.0000,  0.0000,  1.0000 ]
+
+# ── Camera 1 (right IR) intrinsics — REPLACE with Kalibr output ──────────── #
+# D455 right IR @ 640x480  (approximate; baseline ≈ 95 mm)
+cam1_wh: [ 640, 480 ]
+cam1_intrinsics: [ 379.0, 379.0, 320.0, 240.0 ]   # fx fy cx cy
+cam1_distortion_coeffs: [ 0.0, 0.0, 0.0, 0.0 ]
+cam1_distortion_model: "none"
+
+# ── Camera 1 – IMU extrinsics — REPLACE with Kalibr output ──────────────── #
+# Approximate: same as cam0 but shifted ~95 mm along camera-frame x (rightward)
+T_cam1_imu:
+  - [  0.9998,  0.0021, -0.0200,  0.1060 ]
   - [ -0.0020,  0.9999,  0.0031,  0.0005 ]
   - [  0.0200, -0.0030,  0.9998, -0.0183 ]
   - [  0.0000,  0.0000,  0.0000,  1.0000 ]
@@ -49,8 +76,8 @@ gyroscope_random_walk:       2.2e-6   # rad/s²/√Hz
 accelerometer_random_walk:   3.0e-5   # m/s³/√Hz
 
 # ── Feature tracking ─────────────────────────────────────────────────────── #
-# Greenhouse interiors have moderate texture — moderate feature count
-num_pts: 200
+# Stereo tracking tolerates more features without scale ambiguity
+num_pts: 250
 fast_threshold: 20
 grid_x: 5
 grid_y: 4

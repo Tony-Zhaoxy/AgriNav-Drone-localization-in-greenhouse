@@ -16,6 +16,7 @@ Topic map:
 
 import math
 import numpy as np
+from collections import deque
 
 import rclpy
 from rclpy.node import Node
@@ -52,6 +53,11 @@ class VIOBridge(Node):
         self.origin = None
         self.got_first = False
         self.msg_count = 0
+
+        # Sliding window for finite-difference velocity estimation.
+        # Each entry: (timestamp_us: int, ned_pos: np.ndarray)
+        # 5 samples at ~30 Hz → ~150 ms window → good SNR for slow indoor flight.
+        self._pose_history: deque = deque(maxlen=5)
 
         self.get_logger().info(
             'VIO Bridge started — waiting for first OpenVINS pose...'
@@ -248,9 +254,25 @@ class VIOBridge(Node):
         odom.position_variance = self._reorder_position_variance_enu_to_ned(cov)
         odom.orientation_variance = self._reorder_orientation_variance_enu_to_ned(cov)
 
-        # Pose-only VIO: velocity unavailable
-        odom.velocity = [float('nan'), float('nan'), float('nan')]
-        odom.velocity_frame = VehicleOdometry.VELOCITY_FRAME_UNKNOWN
+        # Finite-difference velocity over a sliding window of poses.
+        # Using oldest→newest gives a low-pass filtered estimate that is
+        # noisy enough to require generous variance but useful to EKF2.
+        self._pose_history.append((odom.timestamp, ned_pos.copy()))
+
+        if len(self._pose_history) >= 2:
+            t0, p0 = self._pose_history[0]
+            t1, p1 = self._pose_history[-1]
+            dt_sec = (t1 - t0) * 1e-6   # microseconds → seconds
+            if dt_sec >= 0.05:           # require at least 50 ms window
+                vel_ned = (p1 - p0) / dt_sec
+                odom.velocity = vel_ned.tolist()
+                odom.velocity_frame = VehicleOdometry.VELOCITY_FRAME_NED
+            else:
+                odom.velocity = [float('nan'), float('nan'), float('nan')]
+                odom.velocity_frame = VehicleOdometry.VELOCITY_FRAME_UNKNOWN
+        else:
+            odom.velocity = [float('nan'), float('nan'), float('nan')]
+            odom.velocity_frame = VehicleOdometry.VELOCITY_FRAME_UNKNOWN
 
         self.pub.publish(odom)
 

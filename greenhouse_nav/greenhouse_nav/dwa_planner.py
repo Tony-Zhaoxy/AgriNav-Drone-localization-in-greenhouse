@@ -2,20 +2,19 @@
 dwa_planner.py
 ==============
 Forward-biased Dynamic Window Approach (DWA) local planner
-with ordered fixed-base recovery yaw scanning.
+with sector-scan recovery.
 
 Behavior:
-  - Normal: sample forward/lateral body-frame velocities and execute best one
-  - If stuck: start a recovery episode from a FIXED neutral yaw
-  - Recovery tries an ordered sequence from the same base yaw:
-      right 15 -> right 25 -> left 15 -> left 25
-    (or mirrored if recovery_primary_side = left)
-  - After each yaw attempt, resume forward motion
-  - If still stuck, advance to the next candidate in the sequence
+  - Normal: evaluate all (vf, vl) velocity samples in a single vectorised numpy
+    pass using a precomputed Euclidean Distance Transform for O(1) clearance
+    queries; select the highest-scoring collision-free trajectory.
+  - If stuck or no feasible trajectory: scan 24 evenly-spaced directions,
+    score each by clearance × goal-alignment, and rotate to the best one.
 """
 
 import math
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 import rclpy
 from rclpy.node import Node
@@ -113,6 +112,7 @@ class DWAPlanner(Node):
         self.REC_STEP = float(self.get_parameter('recovery_step_m').value)
 
         # State
+        self._dist_transform = None   # precomputed EDT of occupancy grid
         self.pos = [0.0, 0.0, 0.0]
         self.vel_world = [0.0, 0.0]
         self.yaw = 0.0
@@ -201,6 +201,10 @@ class DWAPlanner(Node):
 
     def grid_cb(self, msg: OccupancyGrid):
         self.grid = msg
+        arr = np.array(msg.data, dtype=np.int8).reshape(msg.info.height, msg.info.width)
+        # EDT: distance from each free cell to nearest occupied cell (in metres).
+        # Occupied cells get 0; out-of-bounds queries will return 5.0 in _clearance_at.
+        self._dist_transform = distance_transform_edt(arr <= 50) * msg.info.resolution
 
     def goal_cb(self, msg: TrajectorySetpoint):
         gx, gy = msg.position[0], msg.position[1]
@@ -310,70 +314,53 @@ class DWAPlanner(Node):
             f'front_clr={front_clear:.2f}'
         )
 
-        # DO NOT reset recovery episode here.
-        # We want the sequence to continue:
-        # right15 -> right25 -> left15 -> left25
-        # from the SAME neutral yaw until the episode is exhausted
-        # or a new mission/goal starts.
 
-    # ─── Ordered recovery logic ──────────────────────────────────── #
+    # ─── Sector-scan recovery ─────────────────────────────────────── #
+    def _find_best_recovery_yaw(self) -> float | None:
+        """
+        Scan 24 evenly-spaced directions and return the yaw with the best
+        combined score of forward clearance and alignment toward goal.
+        Returns None only when every direction is tightly blocked.
+        """
+        angles = np.linspace(-math.pi, math.pi, 24, endpoint=False)
+        goal_dx   = self.goal[0] - self.pos[0]
+        goal_dy   = self.goal[1] - self.pos[1]
+        goal_norm = math.hypot(goal_dx, goal_dy) + 1e-6
+
+        best_score = -np.inf
+        best_yaw   = None
+
+        for angle in angles:
+            clr = self._directional_clearance(float(angle), self.REC_SCAN_DIST)
+            if clr < 0.5:          # direction is basically blocked
+                continue
+            alignment = (math.cos(angle) * goal_dx + math.sin(angle) * goal_dy) / goal_norm
+            # Weighted: 60% clearance (normalised), 40% goal alignment
+            score = 0.6 * (clr / self.REC_SCAN_DIST) + 0.4 * alignment
+            if score > best_score:
+                best_score = score
+                best_yaw   = float(angle)
+
+        return best_yaw
+
     def _start_recovery(self, reason: str):
-        # Start a recovery episode only once
-        if not self.recovery_episode_active:
-            self.recovery_base_yaw = (
-                self.commanded_yaw if self.commanded_yaw is not None else self.yaw
-            )
+        best_yaw = self._find_best_recovery_yaw()
 
-            if self.REC_PRIMARY_SIDE == 'right':
-                self.recovery_seq_deg = []
-                for d in self.REC_LEVELS_DEG:
-                    self.recovery_seq_deg.append(+d)
-                for d in self.REC_LEVELS_DEG:
-                    self.recovery_seq_deg.append(-d)
-            else:
-                self.recovery_seq_deg = []
-                for d in self.REC_LEVELS_DEG:
-                    self.recovery_seq_deg.append(-d)
-                for d in self.REC_LEVELS_DEG:
-                    self.recovery_seq_deg.append(+d)
-
-            self.recovery_seq_index = 0
-            self.recovery_episode_active = True
-
-            self.get_logger().warn(
-                f'Starting recovery episode from neutral yaw '
-                f'{math.degrees(self.recovery_base_yaw):.1f} deg, '
-                f'sequence={self.recovery_seq_deg}'
-            )
-
-        # No more candidates left
-        if self.recovery_seq_index >= len(self.recovery_seq_deg):
-            self.get_logger().warn(
-                f'Recovery requested ({reason}) but sequence exhausted.'
-            )
+        if best_yaw is None:
+            self.get_logger().warn(f'Recovery ({reason}): no free direction found, holding.')
             self._pub_status('RECOVERY_FAIL')
             self.recovery_cooldown_until = self._now_sec() + self.REC_COOLDOWN
-            self._reset_recovery_episode()
             return
 
-        dyaw_deg = self.recovery_seq_deg[self.recovery_seq_index]
-        self.recovery_seq_index += 1
-
-        self.recovery_target_yaw = self._wrap_angle(
-            self.recovery_base_yaw + math.radians(dyaw_deg)
-        )
+        self.recovery_target_yaw = best_yaw
         self.recovery_start_time = self._now_sec()
         self.mode = 'RECOVERY_YAW'
 
         self.get_logger().warn(
-            f'Entering RECOVERY_YAW ({reason}) -> try dyaw={dyaw_deg:.1f} deg '
-            f'from base={math.degrees(self.recovery_base_yaw):.1f} deg, '
-            f'target={math.degrees(self.recovery_target_yaw):.1f} deg'
+            f'Recovery ({reason}): steering to {math.degrees(best_yaw):.1f} deg '
+            f'(current: {math.degrees(self.yaw):.1f} deg)'
         )
-        self._pub_status(
-            f'RECOVERY_START dyaw_deg={dyaw_deg:.1f} '
-            f'target_yaw_deg={math.degrees(self.recovery_target_yaw):.1f}'
-        )
+        self._pub_status(f'RECOVERY_START target_yaw_deg={math.degrees(best_yaw):.1f}')
 
     def _run_recovery_yaw(self):
         if self.recovery_target_yaw is None:
@@ -485,77 +472,86 @@ class DWAPlanner(Node):
             'vl': np.linspace(vl_min, vl_max, self.VY_SMP),
         }
 
-    # ─── Sample best command ─────────────────────────────────────── #
+    # ─── Vectorised sample + scoring (replaces _best_sample/_rollout/_score) ── #
     def _best_sample(self, dw: dict):
-        best_score = -np.inf
-        best_cmd = None
+        VF, VL = np.meshgrid(dw['vf'], dw['vl'], indexing='ij')
+        VF_flat = VF.ravel()
+        VL_flat = VL.ravel()
 
-        for v_fwd in dw['vf']:
-            for v_lat in dw['vl']:
-                traj = self._rollout(v_fwd, v_lat)
-                score = self._score(traj, v_fwd, v_lat)
-                if score > best_score:
-                    best_score = score
-                    best_cmd = (v_fwd, v_lat)
+        c = math.cos(self.commanded_yaw)
+        s = math.sin(self.commanded_yaw)
+        VX = c * VF_flat - s * VL_flat   # world-frame x velocities
+        VY = s * VF_flat + c * VL_flat   # world-frame y velocities
 
-        return best_cmd if best_score > -np.inf else None
-
-    # ─── Trajectory rollout in WORLD frame from BODY command ─────── #
-    def _rollout(self, v_fwd: float, v_lat: float) -> list:
         dt = self.SIM_T / self.SIM_S
-        x, y = self.pos[0], self.pos[1]
-        vx_w, vy_w = self._body_to_world(v_fwd, v_lat, self.commanded_yaw)
+        steps = np.arange(1, self.SIM_S + 1, dtype=float)
 
-        traj = [(x, y)]
-        for _ in range(self.SIM_S):
-            x += vx_w * dt
-            y += vy_w * dt
-            traj.append((x, y))
-        return traj
+        # Trajectory positions: (n_samples, n_steps)
+        tx = self.pos[0] + VX[:, None] * dt * steps
+        ty = self.pos[1] + VY[:, None] * dt * steps
 
-    # ─── Scoring ─────────────────────────────────────────────────── #
-    def _score(self, traj: list, v_fwd: float, v_lat: float) -> float:
-        for px, py in traj:
-            if self._is_occupied(px, py):
-                return -np.inf
+        # ── Clearance via precomputed EDT ──────────────────────────── #
+        if self._dist_transform is not None:
+            res = self.grid.info.resolution
+            ox  = self.grid.info.origin.position.x
+            oy  = self.grid.info.origin.position.y
+            W   = self.grid.info.width
+            H   = self.grid.info.height
 
-        ex, ey = traj[-1]
+            gx = np.floor((tx - ox) / res).astype(int)
+            gy = np.floor((ty - oy) / res).astype(int)
 
-        d0 = math.hypot(traj[0][0] - self.goal[0], traj[0][1] - self.goal[1])
-        d1 = math.hypot(ex - self.goal[0], ey - self.goal[1])
+            in_bounds = (gx >= 0) & (gx < W) & (gy >= 0) & (gy < H)
+            clr = self._dist_transform[
+                np.clip(gy, 0, H - 1),
+                np.clip(gx, 0, W - 1)
+            ]
+            clr = np.where(in_bounds, clr, 5.0)
+
+            min_clr  = clr.min(axis=1)          # worst-case clearance per trajectory
+            mean_clr = clr[:, ::4].mean(axis=1)  # sampled average (stride-4)
+        else:
+            n = len(VF_flat)
+            min_clr  = np.full(n, 5.0)
+            mean_clr = np.full(n, 5.0)
+
+        valid = min_clr > self.HARD_STOP
+        if not np.any(valid):
+            return None
+
+        # ── Scoring terms ──────────────────────────────────────────── #
+        d0 = math.hypot(self.pos[0] - self.goal[0], self.pos[1] - self.goal[1])
+        d1 = np.hypot(tx[:, -1] - self.goal[0], ty[:, -1] - self.goal[1])
         goal_score = (d0 - d1) / (self.SIM_T + 1e-6)
 
-        pts = traj[::4]
-        clrs = [self._clearance_at(px, py) for px, py in pts]
-        clr_score = float(np.mean(clrs)) if clrs else 0.0
+        spd_score   = VF_flat / (self.V_MAX + 1e-6)
+        lat_penalty = np.abs(VL_flat) / (self.VY_MAX + 1e-6)
 
-        spd_score = v_fwd / (self.V_MAX + 1e-6)
-        lat_penalty = abs(v_lat) / (self.VY_MAX + 1e-6)
+        vel_norm = np.hypot(VX, VY)
+        goal_dx  = self.goal[0] - self.pos[0]
+        goal_dy  = self.goal[1] - self.pos[1]
+        goal_norm = math.hypot(goal_dx, goal_dy) + 1e-6
+        with np.errstate(invalid='ignore', divide='ignore'):
+            heading_score = np.where(
+                vel_norm > 1e-6,
+                (VX * goal_dx + VY * goal_dy) / (vel_norm * goal_norm),
+                0.0
+            )
 
-        vx_w, vy_w = self._body_to_world(v_fwd, v_lat, self.commanded_yaw)
-        vel_norm = math.hypot(vx_w, vy_w)
-        goal_dx = self.goal[0] - self.pos[0]
-        goal_dy = self.goal[1] - self.pos[1]
-        goal_norm = math.hypot(goal_dx, goal_dy)
+        smt_score = -(np.abs(VF_flat - self.last_cmd[0]) + np.abs(VL_flat - self.last_cmd[1]))
 
-        if vel_norm > 1e-6 and goal_norm > 1e-6:
-            heading_score = (vx_w * goal_dx + vy_w * goal_dy) / (vel_norm * goal_norm)
-        else:
-            heading_score = 0.0
-
-        smt_score = -(
-            abs(v_fwd - self.last_cmd[0]) +
-            abs(v_lat - self.last_cmd[1])
+        total = (
+            self.W_G  * goal_score
+            + self.W_C  * mean_clr
+            + self.W_S  * spd_score
+            + self.W_H  * heading_score
+            + self.W_SM * smt_score
+            - self.W_LAT * lat_penalty
         )
+        total[~valid] = -np.inf
 
-        return (
-            self.W_G * goal_score +
-            self.W_C * clr_score +
-            self.W_S * spd_score +
-            self.W_H * heading_score +
-            self.W_SM * smt_score -
-            self.W_LAT * lat_penalty
-        )
+        idx = int(np.argmax(total))
+        return (float(VF_flat[idx]), float(VL_flat[idx])) if np.isfinite(total[idx]) else None
 
     # ─── Progress / stuck logic ──────────────────────────────────── #
     def _update_stuck_state(self, dist: float) -> bool:
@@ -603,26 +599,14 @@ class DWAPlanner(Node):
         return self.grid.data[gy * W + gx] > 50
 
     def _clearance_at(self, wx: float, wy: float) -> float:
-        if self.grid is None:
+        """O(1) clearance lookup via precomputed distance transform."""
+        if self._dist_transform is None:
             return 5.0
-
-        res = self.grid.info.resolution
-        W = self.grid.info.width
-        H = self.grid.info.height
         cell = self._grid_cell(wx, wy)
         if cell is None:
             return 5.0
-
-        cx, cy = cell
-        for r in range(1, 35):
-            for dx in range(-r, r + 1):
-                dy_iter = ([-r, r] if abs(dx) < r else range(-r, r + 1))
-                for dy in dy_iter:
-                    gx, gy = cx + dx, cy + dy
-                    if 0 <= gx < W and 0 <= gy < H:
-                        if self.grid.data[gy * W + gx] > 50:
-                            return r * res
-        return 3.5
+        gx, gy = cell
+        return float(self._dist_transform[gy, gx])
 
     def _directional_clearance(self, yaw_dir: float, max_dist: float) -> float:
         d = 0.0
