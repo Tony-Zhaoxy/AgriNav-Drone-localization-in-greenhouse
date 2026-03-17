@@ -593,6 +593,16 @@ ros2 topic echo /fmu/out/vehicle_status_v2 --once
 
 
 
+Package Launch Command:
+
+source /opt/ros/humble/setup.bash
+source ~/AgriNav/install/setup.bash
+
+ros2 launch greenhouse_nav sensors_only.launch.py
+
+
+
+
 
 Colcon Build after every workspace rebuid
 
