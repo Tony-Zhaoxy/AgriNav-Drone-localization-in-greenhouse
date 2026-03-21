@@ -17,7 +17,7 @@ setup(
         (os.path.join('share', package_name, 'config'),
             glob('config/*.yaml')),
     ],
-    install_requires=['setuptools', 'numpy', 'scipy'],
+    install_requires=['setuptools', 'numpy', 'scipy', 'opencv-python'],
     zip_safe=True,
     maintainer='Your Name',
     maintainer_email='you@example.com',
@@ -32,6 +32,8 @@ setup(
             'mission_executor  = greenhouse_nav.mission_executor:main',
             'safety_monitor    = greenhouse_nav.safety_monitor:main',
             'obstacle_avoidance= greenhouse_nav.obstacle_avoidance:main',
+            'marker_detector   = greenhouse_nav.marker_detector:main',
+            'orb_slam3_bridge  = greenhouse_nav.orb_slam3_bridge:main',
         ],
     },
 )
