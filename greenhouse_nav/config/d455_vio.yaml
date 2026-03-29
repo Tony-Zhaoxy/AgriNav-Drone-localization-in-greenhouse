@@ -1,103 +1,88 @@
-# =============================================================================
-# d455_vio.yaml — OpenVINS configuration for Intel RealSense D455
-# =============================================================================
-# IMPORTANT: Run Kalibr camera-IMU calibration and replace the intrinsics
-#            and extrinsics below with your actual calibrated values.
-#            The values here are approximate starting points only.
-#
-# Kalibr calibration command (after recording a rosbag):
-#   kalibr_calibrate_cameras_imu \
-#     --target april_grid.yaml \
-#     --bag calib.bag \
-#     --cams /d455/color/image_raw \
-#     --imu /d455/imu/data \
-#     --models pinhole-equi \
-#     --imu-models calibrated
-# =============================================================================
-
-verbosity: "WARNING"    # set to "INFO" during initial calibration checks
-
-# ── Mode ──────────────────────────────────────────────────────────────────── #
-# Stereo mode with the D455's two IR cameras eliminates scale drift that
-# affects mono VIO.  Both cameras must be calibrated together with Kalibr:
-#
-#   kalibr_calibrate_cameras_imu \
-#     --target april_grid.yaml --bag calib.bag \
-#     --cams /d455/infra1/image_rect_raw /d455/infra2/image_rect_raw \
-#     --imu /d455/imu/data \
-#     --models pinhole-radtan pinhole-radtan \
-#     --imu-models calibrated
-#
-# Note: disable the IR projector (emitter) during calibration and flight to
-# avoid structured-light interference with feature tracking:
-#   ros2 param set /camera/camera depth_module.emitter_enabled 0
+%YAML:1.0
+---
+verbosity: "WARNINGS"
+use_fej: true
+integration: "rk4"
 use_stereo: true
 max_cameras: 2
-
-# ── Camera topics ─────────────────────────────────────────────────────────── #
-# IR stereo: consistent appearance under greenhouse lighting, no colour aliasing
-topic_camera: [ "/d455/infra1/image_rect_raw", "/d455/infra2/image_rect_raw" ]
-topic_imu: "/d455/imu/data"
-
-# ── Camera 0 (left IR) intrinsics — REPLACE with Kalibr output ───────────── #
-# D455 left IR @ 640x480  (approximate starting values only)
-cam0_wh: [ 640, 480 ]
-cam0_intrinsics: [ 379.0, 379.0, 320.0, 240.0 ]   # fx fy cx cy
-cam0_distortion_coeffs: [ 0.0, 0.0, 0.0, 0.0 ]
-cam0_distortion_model: "none"
-
-# ── Camera 0 – IMU extrinsics — REPLACE with Kalibr output ──────────────── #
-T_cam0_imu:
-  - [  0.9998,  0.0021, -0.0200,  0.0110 ]
-  - [ -0.0020,  0.9999,  0.0031,  0.0005 ]
-  - [  0.0200, -0.0030,  0.9998, -0.0183 ]
-  - [  0.0000,  0.0000,  0.0000,  1.0000 ]
-
-# ── Camera 1 (right IR) intrinsics — REPLACE with Kalibr output ──────────── #
-# D455 right IR @ 640x480  (approximate; baseline ≈ 95 mm)
-cam1_wh: [ 640, 480 ]
-cam1_intrinsics: [ 379.0, 379.0, 320.0, 240.0 ]   # fx fy cx cy
-cam1_distortion_coeffs: [ 0.0, 0.0, 0.0, 0.0 ]
-cam1_distortion_model: "none"
-
-# ── Camera 1 – IMU extrinsics — REPLACE with Kalibr output ──────────────── #
-# Approximate: same as cam0 but shifted ~95 mm along camera-frame x (rightward)
-T_cam1_imu:
-  - [  0.9998,  0.0021, -0.0200,  0.1060 ]
-  - [ -0.0020,  0.9999,  0.0031,  0.0005 ]
-  - [  0.0200, -0.0030,  0.9998, -0.0183 ]
-  - [  0.0000,  0.0000,  0.0000,  1.0000 ]
-
-# ── IMU noise parameters (D455 BMI055) ───────────────────────────────────── #
-# Tune with Allan deviation analysis on stationary data
-gyroscope_noise_density:     1.6e-4   # rad/s/√Hz
-accelerometer_noise_density: 2.0e-3   # m/s²/√Hz
-gyroscope_random_walk:       2.2e-6   # rad/s²/√Hz
-accelerometer_random_walk:   3.0e-5   # m/s³/√Hz
-
-# ── Feature tracking ─────────────────────────────────────────────────────── #
-# Stereo tracking tolerates more features without scale ambiguity
-num_pts: 250
-fast_threshold: 20
-grid_x: 5
-grid_y: 4
-min_px_dist: 10
-use_klt: true            # KLT optical flow (faster than descriptor matching)
 use_aruco: false
 
-# ── Estimator ────────────────────────────────────────────────────────────── #
-# MSCKF configuration tuned for slow indoor drone flight
+calib_cam_extrinsics: false
+calib_cam_intrinsics: false
+calib_cam_timeoffset: false
+calib_imu_intrinsics: false
+calib_imu_g_sensitivity: false
+
 max_clones: 11
 max_slam: 75
 max_slam_in_update: 25
 max_msckf_in_update: 40
+dt_slam_delay: 1.0
 
-# Initialization — drone must be still for this window
-init_window_time: 1.0    # seconds
-init_imu_thresh: 1.5     # m/s² — max IMU excitation to trigger init
+gravity_mag: 9.81
+feat_rep_msckf: "GLOBAL_3D"
+feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
+feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
 
-# ── Output ────────────────────────────────────────────────────────────────── #
+try_zupt: false
+zupt_chi2_multipler: 0.0
+zupt_max_velocity: 0.1
+zupt_noise_multiplier: 10.0
+zupt_max_disparity: 0.5
+zupt_only_at_beginning: false
+
+num_pts: 250
+num_aruco: 0
+fast_threshold: 20
+grid_x: 5
+grid_y: 4
+min_px_dist: 10
+use_klt: true
+downsample_cameras: false
+downsize_aruco: false
+num_opencv_threads: 0
+histogram_method: "NONE"
+knn_ratio: 0.85
+track_frequency: 30.0
+
+up_msckf_sigma_px: 1.0
+up_msckf_chi2_multipler: 1.0
+up_slam_sigma_px: 1.0
+up_slam_chi2_multipler: 1.0
+up_aruco_sigma_px: 1.0
+up_aruco_chi2_multipler: 1.0
+
+init_window_time: 1.0
+init_imu_thresh: 1.5
+init_max_disparity: 1.0
+init_max_features: 30
+init_dyn_use: false
+init_dyn_mle_opt_calib: false
+init_dyn_mle_max_iter: 20
+init_dyn_mle_max_threads: 4
+init_dyn_mle_max_time: 0.10
+init_dyn_num_pose: 6
+init_dyn_min_deg: 5.0
+init_dyn_inflation_ori: 10.0
+init_dyn_inflation_vel: 10.0
+init_dyn_inflation_bg: 10.0
+init_dyn_inflation_ba: 10.0
+init_dyn_min_rec_cond: 1.0e-12
+init_dyn_bias_g: [0.0, 0.0, 0.0]
+init_dyn_bias_a: [0.0, 0.0, 0.0]
+
+topic_imu: "/d455/d455/imu"
+topic_camera0: "/d455/d455/infra1/image_rect_raw"
+topic_camera1: "/d455/d455/infra2/image_rect_raw"
+
+relative_config_imu: "d455_imu_chain.yaml"
+relative_config_imucam: "d455_imucam_chain.yaml"
+
+record_timing_information: false
+record_timing_filepath: "/tmp/openvins_timing.txt"
+use_mask: false
+
 publish_path: true
-publish_points: false    # disable point cloud for CPU savings
-output_pose_topic: "/ov_msckf/poseimu"
-output_path_topic: "/ov_msckf/pathimu"
+publish_points: false
+output_pose_topic: "/poseimu"
+output_path_topic: "/pathimu"

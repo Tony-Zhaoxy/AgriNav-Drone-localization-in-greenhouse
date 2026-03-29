@@ -197,8 +197,12 @@ cd ORB-SLAM3-ROS2-Docker && docker compose up
 ### Step 7 — Build greenhouse_nav
 
 ```bash
-cd ~/ros2_ws/src
-git clone <your-repo-url> greenhouse_nav
+source /opt/ros/humble/setup.bash
+source ~/workspace/realsense_ws/install/setup.bash
+source ~/workspace/Agriculture_Drone/drone/vla_ws/install/setup.bash
+source ~/ws_openvins/install/setup.bash
+source ~/AgriNav/install/setup.bash
+export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
 
 cd ~/ros2_ws
 rosdep install --from-paths src --ignore-src -r -y   # installs numpy/scipy/opencv
@@ -302,8 +306,8 @@ Print at **100% scale** (no "fit to page"). After printing, measure the actual t
 target_type: aprilgrid
 tagCols:    6
 tagRows:    6
-tagSize:    0.030     # ← replace with your measured value in metres
-tagSpacing: 0.3       # ratio of gap to tag size (0.3 = 9 mm gap for 30 mm tags)
+tagSize:    0.068     # ← replace with your measured value in metres
+tagSpacing: 0.294       # ratio of gap to tag size (0.3 = 9 mm gap for 30 mm tags)
 ```
 
 Mount the target flat on a rigid board — avoid glossy paper and wrinkles.
@@ -315,22 +319,40 @@ Mount the target flat on a rigid board — avoid glossy paper and wrinkles.
 #### 1a. Start the D455 and disable the IR projector
 
 ```bash
+
+source /opt/ros/humble/setup.bash
+source ~/workspace/realsense_ws/install/setup.bash
+source ~/workspace/Agriculture_Drone/drone/vla_ws/install/setup.bash
+source ~/ws_openvins/install/setup.bash
+source ~/AgriNav/install/setup.bash
+export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+
+
 # Terminal 1
-ros2 launch greenhouse_nav sensors_only.launch.py
+# ros2 launch greenhouse_nav sensors_only.launch.py
+ros2 launch realsense2_camera rs_launch.py \
+  camera_namespace:=camera camera_name:=camera \
+  enable_color:=true rgb_camera.color_profile:=848x480x30 \
+  enable_depth:=false pointcloud.enable:=false align_depth.enable:=false \
+  enable_infra1:=true enable_infra2:=true \
+  depth_module.infra_profile:=848x480x30 \
+  enable_gyro:=true enable_accel:=true unite_imu_method:=2 \
+  gyro_fps:=200 accel_fps:=200 \
+  initial_reset:=true
 
 # Terminal 2 — MUST disable IR dot projector before recording
-ros2 param set /d455/d455 depth_module.emitter_enabled 0
+ros2 param set /camera/camera depth_module.emitter_enabled 0
 
 # Verify images look sharp (no blur)
-ros2 run rqt_image_view rqt_image_view /d455/infra1/image_rect_raw
+ros2 run rqt_image_view rqt_image_view /camera/camera/infra1/image_rect_raw
 ```
 
 #### 1b. Record the stereo bag
 
 ```bash
 ros2 bag record \
-    /d455/infra1/image_rect_raw \
-    /d455/infra2/image_rect_raw \
+    /camera/camera/infra1/image_rect_raw \
+    /camera/camera/infra2/image_rect_raw \
     -o calib_stereo
 ```
 
@@ -342,20 +364,34 @@ Kalibr requires a ROS 1 `.bag` file:
 
 ```bash
 pip install rosbags
-rosbags-convert calib_stereo --dst calib_stereo.bag
+rosbags-convert --src calib_stereo --dst calib_stereo.bag
 ```
 
 #### 1d. Run Kalibr stereo calibration
 
 ```bash
-docker run --rm -v $(pwd):/data \
-    ghcr.io/ethz-asl/kalibr:latest \
-    kalibr_calibrate_cameras \
-        --target /data/april_grid.yaml \
-        --bag /data/calib_stereo.bag \
-        --models pinhole-radtan pinhole-radtan \
-        --topics /d455/infra1/image_rect_raw /d455/infra2/image_rect_raw \
-        --dont-show-report
+
+FOLDER=/home/scidrone/Documents/data_docker
+xhost +local:root
+sudo docker run -it -e "DISPLAY" -e "QT_X11_NO_MITSHM=1" \
+    -v "/tmp/.X11-unix:/tmp/.X11-unix:rw" \
+    -v "$FOLDER:/data" kalibr
+    
+    
+sudo docker run --rm -it \
+  -v "/home/scidrone/Documents/data_docker/data:/targets" \
+  -v "/home/scidrone/Documents/AgriNav-Drone-localization-in-greenhouse/greenhouse_nav:/bags" \
+  kalibr \
+  /bin/bash -lc '
+    source /opt/ros/noetic/setup.bash
+    source /catkin_ws/devel/setup.bash
+    rosrun kalibr kalibr_calibrate_cameras \
+      --target /targets/april_grid.yaml \
+      --bag /bags/calib_stereo.bag \
+      --models pinhole-radtan pinhole-radtan \
+      --topics /camera/camera/infra1/image_rect_raw /camera/camera/infra2/image_rect_raw \
+      --dont-show-report
+  '
 ```
 
 **Outputs:** `camchain.yaml` and `report-cam-*.pdf`.
@@ -373,7 +409,7 @@ Check the PDF — reprojection error should be:
 
 ```yaml
 # imu.yaml  (D455 BMI055 — datasheet starting values)
-rostopic:    /d455/imu/data
+rostopic:    /camera/camera/imu/data
 update_rate: 200   # Hz
 
 accelerometer_noise_density:   2.0e-3   # m/s²/√Hz
@@ -389,10 +425,17 @@ gyroscope_random_walk:         2.2e-6   # rad/s²/√Hz
 #### 2b. Record the camera-IMU bag
 
 ```bash
+source /opt/ros/humble/setup.bash
+source ~/workspace/realsense_ws/install/setup.bash
+source ~/workspace/Agriculture_Drone/drone/vla_ws/install/setup.bash
+source ~/ws_openvins/install/setup.bash
+source ~/AgriNav/install/setup.bash
+export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+
 ros2 bag record \
-    /d455/infra1/image_rect_raw \
-    /d455/infra2/image_rect_raw \
-    /d455/imu/data \
+    /camera/camera/infra1/image_rect_raw \
+    /camera/camera/infra2/image_rect_raw \
+    /camera/camera/imu \
     -o calib_imu
 ```
 
@@ -406,16 +449,26 @@ ros2 bag record \
 #### 2c. Convert and run IMU-camera calibration
 
 ```bash
-rosbags-convert calib_imu --dst calib_imu.bag
+rosbags-convert --src calib_imu --dst calib_imu.bag
 
-docker run --rm -v $(pwd):/data \
-    ghcr.io/ethz-asl/kalibr:latest \
-    kalibr_calibrate_imu_camera \
-        --target /data/april_grid.yaml \
-        --bag /data/calib_imu.bag \
-        --cam /data/camchain.yaml \
-        --imu /data/imu.yaml \
-        --dont-show-report
+ros2 bag play calib_imu
+ros2 bag info calib_imu
+
+
+sudo docker run --rm -it \
+  -v "/home/scidrone/Documents/data_docker/data:/targets" \
+  -v "/home/scidrone/Documents/AgriNav-Drone-localization-in-greenhouse/greenhouse_nav:/bags" \
+  kalibr \
+  /bin/bash -lc '
+    source /opt/ros/noetic/setup.bash
+    source /catkin_ws/devel/setup.bash
+    rosrun kalibr kalibr_calibrate_imu_camera \
+      --target /targets/april_grid.yaml \
+      --bag /bags/calib_imu.bag \
+      --cam /targets/camchain.yaml \
+      --imu /targets/imu.yaml \
+      --dont-show-report
+  '
 ```
 
 **Outputs:** `camchain-imucam.yaml` and `report-imucam-*.pdf`.
@@ -557,8 +610,8 @@ In `camchain-imucam.yaml`, look for `timeshift_cam_imu`. A value of ±5 ms is no
 
 ```bash
 ros2 launch greenhouse_nav sensors_only.launch.py
-ros2 topic echo /d455/imu/data --once   # should see ~400 Hz gyro, 250 Hz accel
-ros2 topic echo /ov_msckf/poseimu       # move drone by hand — pose should track smoothly
+ros2 topic echo /camera/camera/imu --once   # should see ~400 Hz gyro, 250 Hz accel
+ros2 topic echo /poseimu       # move drone by hand — pose should track smoothly
 ```
 
 Move the drone 1 m and back. Drift should be < 5 cm over 2 m of hand travel. If drift is larger, recheck that you replaced all four calibration blocks and that `cam0_distortion_model: "radtan"` is set (not `"none"`).
@@ -597,7 +650,7 @@ Or set manually in QGroundControl → Vehicle Setup → Parameters:
 | `EKF2_EV_CTRL` | 15 | Enable all vision fusion (pos + yaw + vel) |
 | `EKF2_EV_DELAY` | 50 | ms — tune with `estimator_innovations` log |
 | `EKF2_HGT_REF` | 3 | Height reference = vision |
-| `EKF2_GPS_CTRL` | 0 | Disable GPS indoors |
+| `EKF2_GPS_CTRL` | 0 | Disable GPS indoors 	|
 | `EKF2_OF_CTRL` | 1 | Enable optical flow |
 | `EKF2_RNG_CTRL` | 1 | Enable rangefinder |
 | `CP_DIST` | 0.8 | Collision prevention clearance (m) |
@@ -619,6 +672,20 @@ Or set manually in QGroundControl → Vehicle Setup → Parameters:
 ```bash
 source /opt/ros/humble/setup.bash
 source ~/ros2_ws/install/setup.bash
+
+source /opt/ros/humble/setup.bash
+source ~/workspace/realsense_ws/install/setup.bash
+source ~/ws_openvins/install/setup.bash
+source ~/Documents/AgriNav-Drone-localization-in-greenhouse/greenhouse_nav/install/setup.bash
+colcon build --packages-select greenhouse_nav --symlink-install
+source install/setup.bash
+
+export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+
+colcon build --packages-select greenhouse_nav
+source install/setup.bash
+
+
 ```
 
 ### Terminal 1 — uXRCE-DDS Agent (always required)
@@ -701,7 +768,7 @@ ros2 topic echo /fmu/in/vehicle_visual_odometry --once
 # Expected: NED position, quaternion, velocity (not all NaN after ~1 s)
 
 # 3. PX4 EKF2 is fusing VIO  ← most important
-ros2 topic echo /fmu/out/vehicle_local_position_v1 --once
+ros2 topic echo /fmu/out/vehicle_local_position --once
 # Expected: xy_valid=true, z_valid=true
 # If false: EKF2_EV_CTRL is wrong or uXRCE-DDS is not connected
 
@@ -713,7 +780,7 @@ ros2 topic echo /marker/event
 ros2 run rqt_image_view rqt_image_view /marker/debug_image
 
 # 6. Move drone by hand 1 m — position should track
-ros2 topic echo /fmu/out/vehicle_local_position_v1 --field x
+ros2 topic echo /fmu/out/vehicle_local_position --field x
 # Drift should be < 5 cm over 2 m of hand movement
 ```
 

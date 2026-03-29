@@ -4,6 +4,10 @@ Autonomous multi-row greenhouse drone navigation stack for the Holybro X500 V2 +
 
 Operates fully GPS-denied using Visual-Inertial Odometry (VIO) and AprilTag/ArUco markers for row-end U-turns and landing.
 
+
+## Flash new Jetpack to boost up Jetson
+https://developer.nvidia.com/blog/nvidia-jetpack-6-2-brings-super-mode-to-nvidia-jetson-orin-nano-and-jetson-orin-nx-modules/
+
 ## Quick Start
 
 ```bash

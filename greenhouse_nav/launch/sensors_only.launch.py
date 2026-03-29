@@ -1,49 +1,13 @@
-"""
-sensors_only.launch.py
-=======================
-Bench-test launch: sensors + VIO backend + bridge only.
-No flight nodes, no planner, no mission executor.
-
-Use this to:
-  1. Verify camera-IMU calibration (move drone by hand)
-  2. Check VIO pose quality before flight
-  3. Confirm PX4 EKF2 is fusing the VIO output
-
-Steps
------
-  1. Place drone on desk — props OFF or removed
-  2. ros2 launch greenhouse_nav sensors_only.launch.py
-     # or for ORB_SLAM3:
-     # ros2 launch greenhouse_nav sensors_only.launch.py vio_backend:=orbslam3
-  3. Move drone slowly by hand and verify:
-       OpenVINS:  ros2 topic echo /poseimu
-       ORB_SLAM3: ros2 topic echo /orb_slam3/camera_pose
-  4. Verify PX4 EKF2 fusion:
-       ros2 topic echo /fmu/out/vehicle_local_position_v1
-       → x/y/z should mirror VIO output after bridge
-  5. Check bridge status:
-       OpenVINS:  (no status topic — check vio_bridge logs)
-       ORB_SLAM3: ros2 topic echo /orb_slam3/status
-  6. Check marker detection:
-       ros2 topic echo /marker/event
-       ros2 topic echo /marker/debug_image  # view in rqt_image_view
-
-Launch arguments
-----------------
-vio_backend   openvins | orbslam3          (default: openvins)
-orb_vocab     Path to ORBvoc.txt
-orb_pkg       ORB_SLAM3 package name       (default: orb_slam3_ros2)
-orb_exe       ORB_SLAM3 executable name    (default: stereo_inertial)
-"""
-
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, TimerAction
+from launch.actions import DeclareLaunchArgument, TimerAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PythonExpression, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
@@ -51,20 +15,13 @@ def generate_launch_description():
     mission_cfg = os.path.join(pkg, 'config', 'mission.yaml')
     vio_cfg     = os.path.join(pkg, 'config', 'd455_vio.yaml')
     orb_cfg     = os.path.join(pkg, 'config', 'd455_orbslam3.yaml')
+    rviz_cfg    = os.path.join(pkg, 'config', 'openvins_debug.rviz')
 
     args = [
-        DeclareLaunchArgument(
-            'vio_backend', default_value='openvins',
-            description='VIO backend: openvins | orbslam3'),
-        DeclareLaunchArgument(
-            'orb_vocab', default_value='/opt/ORB_SLAM3/Vocabulary/ORBvoc.txt',
-            description='Path to ORBvoc.txt (orbslam3 backend only)'),
-        DeclareLaunchArgument(
-            'orb_pkg', default_value='orb_slam3_ros2',
-            description='ORB_SLAM3 ROS 2 wrapper package name'),
-        DeclareLaunchArgument(
-            'orb_exe', default_value='stereo_inertial',
-            description='ORB_SLAM3 ROS 2 wrapper executable'),
+        DeclareLaunchArgument('vio_backend', default_value='openvins'),
+        DeclareLaunchArgument('orb_vocab', default_value='/opt/ORB_SLAM3/Vocabulary/ORBvoc.txt'),
+        DeclareLaunchArgument('orb_pkg', default_value='orb_slam3_ros2'),
+        DeclareLaunchArgument('orb_exe', default_value='stereo_inertial'),
     ]
 
     use_openvins = IfCondition(
@@ -72,38 +29,34 @@ def generate_launch_description():
     use_orbslam3 = IfCondition(
         PythonExpression(["'", LaunchConfiguration('vio_backend'), "' == 'orbslam3'"]))
 
-    # ── D455 — colour + depth + stereo IR + IMU ───────────────────────── #
-    d455_node = Node(
-        package='realsense2_camera',
-        executable='realsense2_camera_node',
-        name='d455',
-        namespace='d455',
-        parameters=[{
-            'enable_color':         True,
-            'enable_depth':         True,
-            'enable_infra1':        True,
-            'enable_infra2':        True,
-            'enable_gyro':          True,
-            'enable_accel':         True,
-            'unite_imu_method':     'linear_interpolation',
-            'align_depth.enable':   True,
-            'depth_fps':            30,
-            'color_fps':            30,
-            'infra_fps':            30,
-            'gyro_fps':             400,
-            'accel_fps':            250,
-            'depth_width':          640,
-            'depth_height':         480,
-            'color_width':          640,
-            'color_height':         480,
-            'infra_width':          640,
-            'infra_height':         480,
-            'emitter_enabled':      0,
-        }],
-        output='screen',
+    rs_launch = PathJoinSubstitution([
+        FindPackageShare('realsense2_camera'),
+        'launch',
+        'rs_launch.py'
+    ])
+
+    d455_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(rs_launch),
+        launch_arguments={
+            'camera_namespace': 'd455',
+            'camera_name': 'd455',
+            'enable_color': 'true',
+            'rgb_camera.color_profile': '848x480x30',
+            'enable_depth': 'false',
+            'pointcloud.enable': 'false',
+            'align_depth.enable': 'false',
+            'enable_infra1': 'true',
+            'enable_infra2': 'true',
+            'enable_gyro': 'true',
+            'enable_accel': 'true',
+            'unite_imu_method': '2',
+            'gyro_fps': '200',
+            'accel_fps': '200',
+            'emitter_enabled': '1',
+            'initial_reset': 'true',
+        }.items()
     )
 
-    # ── t=1: OpenVINS ─────────────────────────────────────────────────── #
     openvins_node = TimerAction(
         period=1.0,
         actions=[
@@ -112,13 +65,12 @@ def generate_launch_description():
                 package='ov_msckf',
                 executable='run_subscribe_msckf',
                 name='openvins',
-                parameters=[vio_cfg],
+                arguments=[vio_cfg],
                 output='screen',
             )
         ],
     )
 
-    # ── t=1: ORB_SLAM3 ────────────────────────────────────────────────── #
     orbslam3_node = TimerAction(
         period=1.0,
         actions=[
@@ -129,19 +81,18 @@ def generate_launch_description():
                 name='orb_slam3',
                 parameters=[{
                     'vocabulary_file_path': LaunchConfiguration('orb_vocab'),
-                    'settings_file_path':   orb_cfg,
+                    'settings_file_path': orb_cfg,
                 }],
                 remappings=[
-                    ('/camera/left',  '/d455/infra1/image_rect_raw'),
-                    ('/camera/right', '/d455/infra2/image_rect_raw'),
-                    ('/imu',          '/d455/imu/data'),
+                    ('/camera/left',  '/d455/d455/infra1/image_rect_raw'),
+                    ('/camera/right', '/d455/d455/infra2/image_rect_raw'),
+                    ('/imu',          '/d455/d455/imu'),
                 ],
                 output='screen',
             )
         ],
     )
 
-    # ── t=2: VIO bridge (OpenVINS) ────────────────────────────────────── #
     vio_bridge_node = TimerAction(
         period=2.0,
         actions=[
@@ -155,7 +106,6 @@ def generate_launch_description():
         ],
     )
 
-    # ── t=2: ORB_SLAM3 bridge ─────────────────────────────────────────── #
     orb_bridge_node = TimerAction(
         period=2.0,
         actions=[
@@ -170,7 +120,6 @@ def generate_launch_description():
         ],
     )
 
-    # ── t=2: Marker detector ──────────────────────────────────────────── #
     marker_node = TimerAction(
         period=2.0,
         actions=[
@@ -179,6 +128,22 @@ def generate_launch_description():
                 executable='marker_detector',
                 name='marker_detector',
                 parameters=[mission_cfg],
+                remappings=[
+                    ('/d455/color/image_raw', '/d455/d455/color/image_raw'),
+                ],
+                output='screen',
+            )
+        ],
+    )
+
+    rviz_node = TimerAction(
+        period=3.0,
+        actions=[
+            Node(
+                package='rviz2',
+                executable='rviz2',
+                name='rviz2',
+                arguments=['-d', rviz_cfg],
                 output='screen',
             )
         ],
@@ -186,11 +151,12 @@ def generate_launch_description():
 
     return LaunchDescription(
         args + [
-            d455_node,
+            d455_launch,
             openvins_node,
             orbslam3_node,
             vio_bridge_node,
             orb_bridge_node,
             marker_node,
+            rviz_node,
         ]
     )

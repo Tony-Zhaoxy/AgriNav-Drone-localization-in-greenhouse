@@ -38,10 +38,10 @@ marker_detector:
     min_consecutive:         2       # consecutive frames required to trigger
 
     # D455 colour camera intrinsics (run camera_calibration to update these)
-    fx: 383.204
-    fy: 383.204
-    cx: 319.521
-    cy: 237.854
+    fx: 426.03179931640625
+    fy: 425.6170349121094
+    cx: 429.2153015136719
+    cy: 235.39886474609375
 
 # ── DWA planner ───────────────────────────────────────────────────────────── #
 dwa_planner:
@@ -94,10 +94,10 @@ occupancy_grid_builder:
 
     camera_tilt_deg:    10.0
 
-    fx: 383.204
-    fy: 383.204
-    cx: 319.521
-    cy: 237.854
+    fx: 426.03179931640625
+    fy: 425.6170349121094
+    cx: 429.2153015136719
+    cy: 235.39886474609375
 
 # ── Collision prevention (PX4 CP bridge) ─────────────────────────────────── #
 obstacle_avoidance_cp:
