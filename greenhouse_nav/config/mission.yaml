@@ -134,6 +134,31 @@ orb_slam3_bridge:
     # Jumps above this reset the velocity estimator window.
     max_jump_m:            0.50
 
+# ── Marker pose bridge (VIO backup) ──────────────────────────────────────── #
+# Publishes VehicleOdometry corrections to PX4 when OpenVINS stops publishing.
+# Stays silent while VIO is healthy. Requires marker_map.yaml to be installed.
+marker_pose_bridge:
+  ros__parameters:
+    # Seconds of VIO silence before this node starts sending position corrections.
+    # Keep below safety_monitor vio_timeout_sec (1.0 s) so corrections arrive
+    # before the safety monitor triggers a land.
+    vio_fallback_timeout_sec: 0.5
+
+    # Camera pitched down from body x-axis (must match occupancy_grid value).
+    camera_tilt_deg: 10.0
+
+    # Ignore detections beyond this range (solvePnP accuracy degrades).
+    max_marker_dist_m: 4.0
+
+    # EKF2 position variance forwarded to PX4 (m²).
+    # Horizontal: ~22 cm 1-σ at 2 m detection range.
+    # Vertical:   larger — EKF2 blends with barometer.
+    pos_variance:   0.05
+    pos_variance_d: 0.25
+
+    # Orientation variance (rad²). Set high so EKF2 prefers magnetometer heading.
+    rot_variance: 0.20
+
 # ── Safety monitor ────────────────────────────────────────────────────────── #
 safety_monitor:
   ros__parameters:

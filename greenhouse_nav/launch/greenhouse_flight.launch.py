@@ -11,10 +11,11 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
-    pkg         = get_package_share_directory('greenhouse_nav')
-    mission_cfg = os.path.join(pkg, 'config', 'mission.yaml')
-    vio_cfg     = os.path.join(pkg, 'config', 'd455_vio.yaml')
-    orb_cfg     = os.path.join(pkg, 'config', 'd455_orbslam3.yaml')
+    pkg            = get_package_share_directory('greenhouse_nav')
+    mission_cfg    = os.path.join(pkg, 'config', 'mission.yaml')
+    vio_cfg        = os.path.join(pkg, 'config', 'd455_vio.yaml')
+    orb_cfg        = os.path.join(pkg, 'config', 'd455_orbslam3.yaml')
+    marker_map_cfg = os.path.join(pkg, 'config', 'marker_map.yaml')
 
     args = [
         DeclareLaunchArgument(
@@ -78,17 +79,18 @@ def generate_launch_description():
             'camera_name': 'd455',
             'enable_color': 'true',
             'rgb_camera.color_profile': '848x480x30',
-            'enable_depth': 'false',
+            'enable_depth': 'true',
             'pointcloud.enable': 'false',
             'align_depth.enable': 'false',
             'enable_infra1': 'true',
             'enable_infra2': 'true',
+            'depth_module.profile': '848x480x30',
             'enable_gyro': 'true',
             'enable_accel': 'true',
             'unite_imu_method': '2',
             'gyro_fps': '200',
             'accel_fps': '200',
-            'emitter_enabled': '1',
+            'emitter_enabled': '0',
             'initial_reset': 'true',
         }.items()
     )
@@ -164,6 +166,9 @@ def generate_launch_description():
                 executable='occupancy_grid',
                 name='occupancy_grid_builder',
                 parameters=[mission_cfg],
+                remappings=[
+                    ('/depth_camera', '/d455/d455/depth/image_rect_raw'),
+                ],
                 output='screen',
             )
         ],
@@ -177,6 +182,9 @@ def generate_launch_description():
                 executable='obstacle_avoidance',
                 name='obstacle_avoidance_cp',
                 parameters=[mission_cfg],
+                remappings=[
+                    ('/d455/depth/image_rect_raw', '/d455/d455/depth/image_rect_raw'),
+                ],
                 output='screen',
             )
         ],
@@ -227,6 +235,22 @@ def generate_launch_description():
         ],
     )
 
+    marker_bridge_node = TimerAction(
+        period=2.0,
+        actions=[
+            Node(
+                package='greenhouse_nav',
+                executable='marker_pose_bridge',
+                name='marker_pose_bridge',
+                parameters=[
+                    mission_cfg,
+                    {'marker_map_file': marker_map_cfg},
+                ],
+                output='screen',
+            )
+        ],
+    )
+
     mission_node = TimerAction(
         period=mission_delay,
         actions=[
@@ -259,6 +283,7 @@ def generate_launch_description():
             dwa_node,
             safety_node,
             marker_node,
+            marker_bridge_node,
             mission_node,
         ]
     )

@@ -1,6 +1,6 @@
 %YAML:1.0
 ---
-verbosity: "WARNINGS"
+verbosity: "WARNING"
 use_fej: true
 integration: "rk4"
 use_stereo: true

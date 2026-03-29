@@ -15,7 +15,7 @@ setup(
         (os.path.join('share', package_name, 'launch'),
             glob('launch/*.py')),
         (os.path.join('share', package_name, 'config'),
-            glob('config/*.yaml')),
+            glob('config/*.yaml') + glob('config/*.rviz')),
     ],
     install_requires=['setuptools', 'numpy', 'scipy', 'opencv-python'],
     zip_safe=True,
@@ -34,6 +34,7 @@ setup(
             'obstacle_avoidance= greenhouse_nav.obstacle_avoidance:main',
             'marker_detector   = greenhouse_nav.marker_detector:main',
             'orb_slam3_bridge  = greenhouse_nav.orb_slam3_bridge:main',
+            'marker_pose_bridge= greenhouse_nav.marker_pose_bridge:main',
         ],
     },
 )

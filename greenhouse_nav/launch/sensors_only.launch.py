@@ -47,12 +47,13 @@ def generate_launch_description():
             'align_depth.enable': 'false',
             'enable_infra1': 'true',
             'enable_infra2': 'true',
+            'depth_module.profile': '848x480x30',
             'enable_gyro': 'true',
             'enable_accel': 'true',
             'unite_imu_method': '2',
             'gyro_fps': '200',
             'accel_fps': '200',
-            'emitter_enabled': '1',
+            'emitter_enabled': '0',
             'initial_reset': 'true',
         }.items()
     )

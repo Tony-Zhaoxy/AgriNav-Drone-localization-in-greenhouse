@@ -20,6 +20,7 @@ Topic map:
 """
 
 import json
+import math
 
 import cv2
 import numpy as np
@@ -27,6 +28,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 from cv_bridge import CvBridge
@@ -122,6 +124,7 @@ class MarkerDetector(Node):
 
         self.event_pub = self.create_publisher(String, '/marker/event', 10)
         self.debug_pub = self.create_publisher(Image,  '/marker/debug_image', 2)
+        self.pose_pub  = self.create_publisher(PoseStamped, '/marker/pose', 10)
 
         self.bridge = CvBridge()
 
@@ -177,6 +180,23 @@ class MarkerDetector(Node):
                 )
                 dist = float(np.linalg.norm(tvec)) if ok else float('nan')
 
+                # Publish raw pose for marker_pose_bridge (no cooldown gate)
+                if ok and self.pose_pub.get_subscription_count() > 0:
+                    R_cm, _ = cv2.Rodrigues(rvec)
+                    q = self._rvec_to_quat(R_cm)
+                    ps = PoseStamped()
+                    ps.header.stamp = msg.header.stamp
+                    ps.header.frame_id = str(raw_id)   # encodes marker ID
+                    t = tvec.flatten()
+                    ps.pose.position.x = float(t[0])
+                    ps.pose.position.y = float(t[1])
+                    ps.pose.position.z = float(t[2])
+                    ps.pose.orientation.x = float(q[0])
+                    ps.pose.orientation.y = float(q[1])
+                    ps.pose.orientation.z = float(q[2])
+                    ps.pose.orientation.w = float(q[3])
+                    self.pose_pub.publish(ps)
+
                 # Annotate frame with distance
                 if ok:
                     cv2.drawFrameAxes(
@@ -227,6 +247,23 @@ class MarkerDetector(Node):
     # ──────────────────────────────────────────────────────────────────── #
     # Helpers
     # ──────────────────────────────────────────────────────────────────── #
+    @staticmethod
+    def _rvec_to_quat(R) -> list:
+        """Rotation matrix → quaternion [x, y, z, w]."""
+        tr = R[0, 0] + R[1, 1] + R[2, 2]
+        if tr > 0:
+            S = math.sqrt(tr + 1.0) * 2
+            return [(R[2,1]-R[1,2])/S, (R[0,2]-R[2,0])/S, (R[1,0]-R[0,1])/S, 0.25*S]
+        elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+            S = math.sqrt(1.0 + R[0,0] - R[1,1] - R[2,2]) * 2
+            return [0.25*S, (R[0,1]+R[1,0])/S, (R[0,2]+R[2,0])/S, (R[2,1]-R[1,2])/S]
+        elif R[1, 1] > R[2, 2]:
+            S = math.sqrt(1.0 + R[1,1] - R[0,0] - R[2,2]) * 2
+            return [(R[0,1]+R[1,0])/S, 0.25*S, (R[1,2]+R[2,1])/S, (R[0,2]-R[2,0])/S]
+        else:
+            S = math.sqrt(1.0 + R[2,2] - R[0,0] - R[1,1]) * 2
+            return [(R[0,2]+R[2,0])/S, (R[1,2]+R[2,1])/S, 0.25*S, (R[1,0]-R[0,1])/S]
+
     def _id_to_event(self, marker_id: int) -> str | None:
         if marker_id == self.ID_INIT:
             return 'MARKER_INIT'
