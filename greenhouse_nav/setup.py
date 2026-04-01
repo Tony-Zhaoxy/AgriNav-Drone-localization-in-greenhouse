@@ -35,6 +35,7 @@ setup(
             'marker_detector   = greenhouse_nav.marker_detector:main',
             'orb_slam3_bridge  = greenhouse_nav.orb_slam3_bridge:main',
             'marker_pose_bridge= greenhouse_nav.marker_pose_bridge:main',
+            'pose_to_path      = greenhouse_nav.pose_to_path:main',
         ],
     },
 )

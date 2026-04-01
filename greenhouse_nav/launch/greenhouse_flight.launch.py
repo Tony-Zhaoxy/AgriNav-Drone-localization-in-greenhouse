@@ -1,8 +1,9 @@
+import datetime
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, TimerAction, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, TimerAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression, PathJoinSubstitution
@@ -13,6 +14,13 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description():
     pkg            = get_package_share_directory('greenhouse_nav')
     mission_cfg    = os.path.join(pkg, 'config', 'mission.yaml')
+
+    bag_dir = os.path.expanduser('~/bags')
+    os.makedirs(bag_dir, exist_ok=True)
+    bag_path = os.path.join(
+        bag_dir,
+        'flight_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S'),
+    )
     vio_cfg        = os.path.join(pkg, 'config', 'd455_vio.yaml')
     orb_cfg        = os.path.join(pkg, 'config', 'd455_orbslam3.yaml')
     marker_map_cfg = os.path.join(pkg, 'config', 'marker_map.yaml')
@@ -271,8 +279,45 @@ def generate_launch_description():
         ],
     )
 
+    # ── ROS 2 bag recording ───────────────────────────────────────────── #
+    # Records all diagnostic / odometry topics from the start of launch.
+    # Raw images and depth frames are excluded to keep storage manageable.
+    # Bag files are saved to ~/bags/flight_YYYYMMDD_HHMMSS/
+    bag_record = ExecuteProcess(
+        cmd=[
+            'ros2', 'bag', 'record',
+            '-o', bag_path,
+            # VIO odometry
+            '/poseimu',
+            '/orb_slam3/camera_pose',
+            # PX4 EKF2 fused state
+            '/fmu/out/vehicle_local_position_v1',
+            '/fmu/out/vehicle_status_v1',
+            '/fmu/out/vehicle_odometry_v1',
+            # Visual odometry sent to PX4
+            '/fmu/in/vehicle_visual_odometry',
+            # Node status heartbeats
+            '/safety/status',
+            '/dwa/status',
+            '/mission/status',
+            '/orb_slam3/status',
+            '/marker_bridge/status',
+            # Marker detections
+            '/marker/detection',
+            '/marker/pose',
+            # Obstacle distances sent to PX4 CP
+            '/fmu/in/obstacle_distance',
+            # Goal commands
+            '/dwa/goal',
+            # Occupancy grid (for obstacle replay in RViz)
+            '/local_occupancy_grid',
+        ],
+        output='screen',
+    )
+
     return LaunchDescription(
         args + [
+            bag_record,
             d455_launch,
             openvins_node,
             orbslam3_node,
